@@ -214,6 +214,13 @@ tempCodeRunnerFile.py
 # PyPI configuration file
 .pypirc
 
+# Generated training artifacts
+artifacts/*
+!artifacts/.gitkeep
+
+# macOS metadata
+.DS_Store
+
 # Marimo
 marimo/_static/
 marimo/_lsp/
