@@ -22,6 +22,29 @@ source .venv/bin/activate
 python -m pip install -e '.[dev]'
 ```
 
+## Watch a trained agent
+
+Train for a chosen number of episodes and open the Pygame replay window:
+
+```bash
+python main.py --episodes 100 --seed 42
+```
+
+The blue dot is the agent and the blue line traces its route. An orange arrow
+shows the direction of a blocked attempt while the agent stays in place.
+With seed `42`, `--episodes 1` gets stuck near the start and `--episodes 100`
+reaches the goal in eight steps. The run trains first and then opens the replay.
+
+- `Space` or **Play / Pause** pauses or resumes playback.
+- `R` or **Restart** replays the same route from the start.
+- `[` / `]` or **− / +** changes how many steps play per second.
+- `Esc` or the window close button exits.
+
+Use `python main.py --load-qtable artifacts/q_table.npz` to watch a policy saved
+using the terminal command below.
+
+## Train in the terminal
+
 Train for 5,000 episodes in the terminal using a reproducible seed:
 
 ```bash

@@ -18,24 +18,18 @@ _ARROWS = {Action.UP: "↑", Action.DOWN: "↓", Action.LEFT: "←", Action.RIGH
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Maze RL Trainer")
     parser.add_argument("--headless", action="store_true", help="train and evaluate in the terminal")
-    parser.add_argument("--episodes", type=int, help="headless training episodes (default: 5000)")
-    parser.add_argument("--seed", type=int, help="random seed for headless training")
+    parser.add_argument("--episodes", type=int, help="training episodes (default: 5000)")
+    parser.add_argument("--seed", type=int, help="random seed for training")
     files = parser.add_mutually_exclusive_group()
     files.add_argument("--save-qtable", type=Path, metavar="PATH", help="save learned Q-values")
     files.add_argument("--load-qtable", type=Path, metavar="PATH", help="evaluate saved Q-values")
     args = parser.parse_args(argv)
 
-    if not args.headless:
-        if any(value is not None for value in (args.episodes, args.seed, args.save_qtable, args.load_qtable)):
-            parser.error("training and Q-table options require --headless")
-        print(f"Maze RL Trainer {__version__}")
-        print("Run with --headless to train in the terminal.")
-        return 0
-
     if args.load_qtable is not None and (args.episodes is not None or args.seed is not None):
         parser.error("--load-qtable evaluates an existing policy and cannot use --episodes or --seed")
 
     print(f"Maze RL Trainer {__version__}")
+    episodes_trained = None
     try:
         if args.load_qtable is not None:
             agent = QLearningAgent()
@@ -48,7 +42,12 @@ def main(argv: list[str] | None = None) -> int:
                 else TrainingConfig(episodes=args.episodes, seed=args.seed)
             )
             trainer = Trainer(config)
-            _train_headless(trainer)
+            if args.headless:
+                _train_headless(trainer)
+            else:
+                for _ in trainer.train():
+                    pass
+            episodes_trained = config.episodes
             agent = trainer.agent
             if args.save_qtable is not None:
                 agent.save_q_table(args.save_qtable)
@@ -56,7 +55,13 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 
-    _print_evaluation(evaluate_policy(agent))
+    result = evaluate_policy(agent)
+    if args.headless:
+        _print_evaluation(result)
+    else:
+        from maze_rl.renderer import play_route
+
+        play_route(result, episodes_trained=episodes_trained)
     return 0
 
 
