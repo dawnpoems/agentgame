@@ -22,17 +22,18 @@ source .venv/bin/activate
 python -m pip install -e '.[dev]'
 ```
 
-Run the current application entry point:
+Train for 5,000 episodes in the terminal using a reproducible seed:
 
 ```bash
-python main.py
+python main.py --headless --seed 42
 ```
+
+The terminal reports epsilon and the training success rate, average reward,
+and average steps over up to 100 recent episodes. Training results include
+random exploration. Use `--episodes 500` for a shorter run.
 
 Run the automated tests:
 
 ```bash
 python -m pytest
 ```
-
-The reinforcement-learning core and visual interface will be implemented in
-the following development units.
