@@ -5,17 +5,18 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from secrets import randbits
+from typing import Literal
 
 import pygame
 
-from .environment import GOAL, SIZE, START, WALLS, Action, State
+from .environment import DEFAULT_MAZE, MAX_MAZE_SIDE, MIN_MAZE_SIDE, Action, MazeMap, State
 from .evaluator import EvaluationResult, evaluate_policy, shortest_path_steps
 from .metrics import RECENT_WINDOW, summarize_recent
 from .trainer import Trainer
 
 _WINDOW_SIZE = (856, 610)
 _GRID_ORIGIN = (36, 134)
-_CELL = 420 // SIZE
+_GRID_SIDE = 420
 _CELL_GAP = 2
 _PANEL = pygame.Rect(478, 134, 342, 415)
 _SPEEDS = (1, 2, 4, 8, 16, 32)
@@ -49,6 +50,37 @@ _PREVIEW_SLOW = pygame.Rect(650, 453, 28, 34)
 _PREVIEW_FAST = pygame.Rect(770, 453, 28, 34)
 _RESET_TRAINING = pygame.Rect(500, 499, 138, 34)
 _NEW_RUN_BUTTON = pygame.Rect(650, 499, 148, 34)
+_EDIT_MAP_BUTTON = pygame.Rect(650, 44, 170, 35)
+_WIDTH_FIELD = pygame.Rect(500, 207, 140, 40)
+_HEIGHT_FIELD = pygame.Rect(658, 207, 140, 40)
+_BLANK_MAP_BUTTON = pygame.Rect(500, 263, 298, 40)
+_CANCEL_MAP_BUTTON = pygame.Rect(500, 486, 140, 40)
+_APPLY_MAP_BUTTON = pygame.Rect(658, 486, 140, 40)
+
+
+class _Grid:
+    """Map screen coordinates to cells and keep rectangular boards centered."""
+
+    def __init__(self, maze: MazeMap) -> None:
+        self.maze = maze
+        self.cell = _GRID_SIDE // max(maze.width, maze.height)
+        self.left = _GRID_ORIGIN[0] + (_GRID_SIDE - self.cell * maze.width) // 2
+        self.top = _GRID_ORIGIN[1] + (_GRID_SIDE - self.cell * maze.height) // 2
+
+    def rect(self, state: State) -> pygame.Rect:
+        x, y = state
+        side = self.cell - _CELL_GAP
+        return pygame.Rect(self.left + x * self.cell, self.top + y * self.cell, side, side)
+
+    def center(self, state: State) -> pygame.Vector2:
+        return pygame.Vector2(self.rect(state).center)
+
+    def cell_at(self, position: tuple[int, int]) -> State | None:
+        x, y = position
+        state = ((x - self.left) // self.cell, (y - self.top) // self.cell)
+        if self.maze.contains(state) and self.rect(state).collidepoint(position):
+            return state
+        return None
 
 
 @dataclass
@@ -95,9 +127,11 @@ class Replay:
         self.speed_index = max(0, min(self.speed_index + direction, len(_SPEEDS) - 1))
 
 
-def play_route(result: EvaluationResult, *, episodes_trained: int | None = None) -> None:
+def play_route(
+    result: EvaluationResult, *, episodes_trained: int | None = None, maze: MazeMap = DEFAULT_MAZE
+) -> None:
     """Open a standalone replay window for an evaluated route."""
-    _run_window(lambda: _ReplayView(Replay(result), episodes_trained))
+    _run_window(lambda: _ReplayView(Replay(result), episodes_trained, maze))
 
 
 def train_in_window(trainer: Trainer, *, save_path: Path | None = None) -> None:
@@ -139,7 +173,7 @@ class _MazeView:
         self._text(screen, "Maze RL Trainer", (36, 31), self.heading)
         self._text(screen, subtitle, (39, 88), self.label, _MUTED)
 
-    def _draw_replay_maze(self, screen: pygame.Surface, replay: Replay) -> Action | None:
+    def _draw_replay_maze(self, screen: pygame.Surface, grid: _Grid, replay: Replay) -> Action | None:
         path = replay.result.path
         blocked = None
         target = None
@@ -147,60 +181,65 @@ class _MazeView:
             target = path[replay.step + 1]
             if path[replay.step] == target:
                 blocked = replay.result.actions[replay.step]
-        self._draw_maze(screen, path[: replay.step + 1], target=target, fraction=replay.fraction, blocked=blocked)
+        self._draw_maze(
+            screen, grid, path[: replay.step + 1], target=target, fraction=replay.fraction, blocked=blocked
+        )
         return blocked
+
+    def _draw_grid(self, screen: pygame.Surface, grid: _Grid, hover: State | None = None) -> None:
+        maze = grid.maze
+        corner = min(7, grid.cell // 5)
+        for y in range(maze.height):
+            for x in range(maze.width):
+                position = (x, y)
+                rect = grid.rect(position)
+                color = _PANEL_COLOR
+                if position in maze.walls:
+                    color = "#344053"
+                elif position == maze.start:
+                    color = "#153c57"
+                elif position == maze.goal:
+                    color = "#214332"
+                pygame.draw.rect(screen, color, rect, border_radius=corner)
+                border = _BLUE if hover == position else _BORDER
+                pygame.draw.rect(screen, border, rect, width=1, border_radius=corner)
+                if position == maze.start or position == maze.goal:
+                    label, color = ("S", _BLUE) if position == maze.start else ("G", _GREEN)
+                    self._text(screen, label, (rect.x + 3, rect.y + 2), self.cell_label, color)
 
     def _draw_maze(
         self,
         screen: pygame.Surface,
+        grid: _Grid,
         path: tuple[State, ...],
         *,
         target: State | None = None,
         fraction: float = 0,
         blocked: Action | None = None,
     ) -> None:
-        origin_x, origin_y = _GRID_ORIGIN
-        for y in range(SIZE):
-            for x in range(SIZE):
-                position = (x, y)
-                rect = pygame.Rect(
-                    origin_x + x * _CELL, origin_y + y * _CELL, _CELL - _CELL_GAP, _CELL - _CELL_GAP
-                )
-                color = _PANEL_COLOR
-                if position in WALLS:
-                    color = "#344053"
-                elif position == START:
-                    color = "#153c57"
-                elif position == GOAL:
-                    color = "#214332"
-                pygame.draw.rect(screen, color, rect, border_radius=4)
-                pygame.draw.rect(screen, _BORDER, rect, width=1, border_radius=4)
-                if position == START:
-                    self._text(screen, "S", (rect.x + 4, rect.y + 3), self.cell_label, _BLUE)
-                elif position == GOAL:
-                    self._text(screen, "G", (rect.x + 4, rect.y + 3), self.cell_label, _GREEN)
-
-        visited = [_cell_center(state) for state in path]
+        self._draw_grid(screen, grid)
+        radius = max(3, min(12, grid.cell // 5))
+        visited = [grid.center(state) for state in path]
         center = visited[-1]
         if target is not None:
-            center = center.lerp(_cell_center(target), min(1.0, fraction / 0.8))
+            center = center.lerp(grid.center(target), min(1.0, fraction / 0.8))
         if len(visited) > 1 or center != visited[-1]:
-            pygame.draw.lines(screen, "#347faf", False, [*visited, center], width=3)
+            pygame.draw.lines(screen, "#347faf", False, [*visited, center], width=max(2, radius // 2))
         for point in visited:
             pygame.draw.circle(screen, _BLUE, point, 2)
 
         if blocked is not None:
             direction = pygame.Vector2(_DIRECTIONS[blocked])
-            tip = center + direction * 13
-            pygame.draw.line(screen, _CORAL, center + direction * 5, tip, width=2)
+            tip = center + direction * (2 * radius + 3)
+            pygame.draw.line(screen, _CORAL, center + direction * radius, tip, width=2)
             pygame.draw.polygon(
                 screen, _CORAL, [tip, tip - direction.rotate(30) * 5, tip - direction.rotate(-30) * 5]
             )
-            pygame.draw.circle(screen, _CORAL, center, 8, width=1)
-        color = _GREEN if path[-1] == GOAL else _BLUE
-        pygame.draw.circle(screen, _BACKGROUND, center, 7)
-        pygame.draw.circle(screen, color, center, 5)
-        pygame.draw.circle(screen, "#e2f2ff", center, 5, width=1)
+            pygame.draw.circle(screen, _CORAL, center, radius + 3, width=1)
+        color = _GREEN if path[-1] == grid.maze.goal else _BLUE
+        pygame.draw.circle(screen, _BACKGROUND, center, radius + 1)
+        pygame.draw.circle(screen, color, center, radius)
+        pygame.draw.circle(screen, "#e2f2ff", center, radius, width=1)
 
     def _draw_progress(
         self,
@@ -259,15 +298,16 @@ class _MazeView:
 
 
 class _ReplayView(_MazeView):
-    def __init__(self, replay: Replay, episodes_trained: int | None) -> None:
+    def __init__(self, replay: Replay, episodes_trained: int | None, maze: MazeMap = DEFAULT_MAZE) -> None:
         super().__init__()
         self.replay = replay
+        self.grid = _Grid(maze)
         if episodes_trained is None:
             self.source = "Saved policy"
         else:
             unit = "episode" if episodes_trained == 1 else "episodes"
             self.source = f"After {episodes_trained:,} training {unit}"
-        self.shortest = shortest_path_steps()
+        self.shortest = shortest_path_steps(maze)
 
     def handle_event(self, event: pygame.event.Event) -> bool:
         if _is_close(event):
@@ -294,7 +334,7 @@ class _ReplayView(_MazeView):
             self.small,
             _MUTED,
         )
-        self._draw_panel(screen, self._draw_replay_maze(screen, self.replay))
+        self._draw_panel(screen, self._draw_replay_maze(screen, self.grid, self.replay))
 
     def _draw_panel(self, screen: pygame.Surface, blocked: Action | None) -> None:
         replay = self.replay
@@ -344,6 +384,7 @@ class _TrainingView(_MazeView):
         self.replay: Replay | None = None
         self.replay_episode = 0
         self.save_notice: tuple[str, str] | None = None
+        self.editor: _MapEditor | None = None
 
     @property
     def running(self) -> bool:
@@ -354,9 +395,23 @@ class _TrainingView(_MazeView):
         return _TRAINING_RATES[self.training_rate_index]
 
     def handle_event(self, event: pygame.event.Event) -> bool:
+        if event.type == pygame.QUIT:
+            return True
+        if self.editor is not None:
+            outcome = self.editor.handle_event(event)
+            if outcome == "apply" and self.editor.draft != self.trainer.environment.maze:
+                self._reset(maze=self.editor.draft)
+            if outcome is not None:
+                self.editor = None
+            return False
         if _is_close(event):
             return True
-        if event.type == pygame.WINDOWFOCUSLOST:
+        if _pressed(event, pygame.K_e, _EDIT_MAP_BUTTON):
+            self._stop_training()
+            if self.replay is not None:
+                self.replay.playing = False
+            self.editor = _MapEditor(self.trainer.environment.maze)
+        elif event.type == pygame.WINDOWFOCUSLOST:
             self._stop_training()
         elif event.type == pygame.KEYUP and event.key == pygame.K_RETURN:
             self._release_training("keyboard")
@@ -405,11 +460,13 @@ class _TrainingView(_MazeView):
         completed = len(self.trainer.history)
         if completed > self.replay_episode:
             speed_index = self.replay.speed_index if self.replay is not None else 2
-            result = evaluate_policy(self.trainer.agent, max_steps=self.trainer.config.max_steps)
+            result = evaluate_policy(self.trainer.agent, max_steps=self.trainer.environment.max_steps)
             self.replay = Replay(result, playing=False, speed_index=speed_index)
             self.replay_episode = completed
 
     def advance(self, seconds: float) -> None:
+        if self.editor is not None:
+            return
         if not self.running:
             if self.replay is not None:
                 self.replay.advance(seconds)
@@ -426,11 +483,11 @@ class _TrainingView(_MazeView):
             if self.save_path is not None:
                 self._save_policy(self.save_path)
 
-    def _reset(self, *, new_seed: bool = False) -> None:
+    def _reset(self, *, new_seed: bool = False, maze: MazeMap | None = None) -> None:
         config = self.trainer.config
         if new_seed:
             config = replace(config, seed=randbits(32))
-        self.trainer = Trainer(config)
+        self.trainer = Trainer(config, maze=self.trainer.environment.maze if maze is None else maze)
         self.held_inputs.clear()
         self.training_credit = 0.0
         self.replay = None
@@ -448,19 +505,25 @@ class _TrainingView(_MazeView):
             print(f"Saved Q-table to {path}")
 
     def draw(self, screen: pygame.Surface) -> None:
+        if self.editor is not None:
+            self.editor.draw(screen)
+            return
         trainer = self.trainer
         completed = len(trainer.history)
+        maze = trainer.environment.maze
+        grid = _Grid(maze)
         scene = "Training path" if self.running else "Policy replay" if self.replay is not None else "Training"
-        subtitle = f"{scene}  /  {completed:,} episodes completed"
+        subtitle = f"{scene}  /  {maze.width} x {maze.height}  /  {completed:,} episodes completed"
         if trainer.config.seed is not None:
             subtitle += f"  /  Seed {trainer.config.seed}"
         self._draw_frame(screen, subtitle)
+        self._button(screen, _EDIT_MAP_BUTTON, "Edit map [E]")
         if self.running or self.replay is None:
-            self._draw_maze(screen, trainer.last_path)
+            self._draw_maze(screen, grid, trainer.last_path)
             hint = "Release to prepare the policy replay." if self.running else "Hold Enter or the button to train."
             self._text(screen, hint, (37, 556), self.small, _MUTED)
         else:
-            blocked = self._draw_replay_maze(screen, self.replay)
+            blocked = self._draw_replay_maze(screen, grid, self.replay)
             self._draw_replay_status(screen, self.replay, blocked)
         self._text(
             screen,
@@ -539,6 +602,128 @@ class _TrainingView(_MazeView):
         screen.blit(surface, surface.get_rect(center=((slower.centerx + faster.centerx) // 2, slower.centery)))
 
 
+class _MapEditor(_MazeView):
+    """Keep edits in a draft until the player applies the layout."""
+
+    def __init__(self, maze: MazeMap) -> None:
+        super().__init__()
+        self.draft = maze
+        self.grid = _Grid(maze)
+        self.dimensions = [str(maze.width), str(maze.height)]
+        self.active_field: int | None = None
+        self.replace_input = False
+        self.shortest = shortest_path_steps(maze)
+        self.error: str | None = None
+
+    @property
+    def size_pending(self) -> bool:
+        return self.dimensions != [str(self.draft.width), str(self.draft.height)]
+
+    @property
+    def can_apply(self) -> bool:
+        return not self.size_pending and self.shortest is not None
+
+    def handle_event(self, event: pygame.event.Event) -> Literal["apply", "cancel"] | None:
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                return "cancel"
+            if event.key == pygame.K_TAB:
+                self._focus(1 if self.active_field == 0 else 0)
+            elif self.active_field is not None:
+                self._handle_field_key(event, self.active_field)
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            point = event.pos
+            if _WIDTH_FIELD.collidepoint(point):
+                self._focus(0)
+            elif _HEIGHT_FIELD.collidepoint(point):
+                self._focus(1)
+            elif _CANCEL_MAP_BUTTON.collidepoint(point):
+                return "cancel"
+            elif _APPLY_MAP_BUTTON.collidepoint(point) and self.can_apply:
+                return "apply"
+            elif _BLANK_MAP_BUTTON.collidepoint(point):
+                self._blank_map()
+            else:
+                self.active_field = None
+                cell = self.grid.cell_at(point)
+                if cell is not None and cell not in (self.draft.start, self.draft.goal):
+                    self._set_draft(replace(self.draft, walls=self.draft.walls ^ {cell}))
+        return None
+
+    def _focus(self, index: int) -> None:
+        self.active_field = index
+        self.replace_input = True
+
+    def _handle_field_key(self, event: pygame.event.Event, index: int) -> None:
+        if event.key == pygame.K_RETURN:
+            self._blank_map()
+            return
+        current = "" if self.replace_input else self.dimensions[index]
+        character = getattr(event, "unicode", "")
+        if event.key == pygame.K_BACKSPACE:
+            self.dimensions[index] = current[:-1]
+        elif character.isascii() and character.isdecimal() and len(current) < 5:
+            self.dimensions[index] = current + character
+        else:
+            return
+        self.replace_input = False
+        self.error = None
+
+    def _blank_map(self) -> None:
+        try:
+            width, height = (int(value) for value in self.dimensions)
+            maze = MazeMap(width, height)
+        except ValueError:
+            self.error = f"Enter a width and height from {MIN_MAZE_SIDE} to {MAX_MAZE_SIDE}."
+            return
+        self.dimensions = [str(width), str(height)]
+        self.active_field = None
+        self.error = None
+        self._set_draft(maze)
+
+    def _set_draft(self, maze: MazeMap) -> None:
+        self.draft = maze
+        self.grid = _Grid(maze)
+        self.shortest = shortest_path_steps(maze)
+
+    def draw(self, screen: pygame.Surface) -> None:
+        self._draw_frame(screen, f"Map editor  /  {self.draft.width} x {self.draft.height} draft")
+        hover = self.grid.cell_at(pygame.mouse.get_pos())
+        if hover in (self.draft.start, self.draft.goal):
+            hover = None
+        self._draw_grid(screen, self.grid, hover)
+        self._text(screen, "Click a cell to add or remove a wall.  S = start  /  G = goal", (37, 568), self.small)
+
+        pygame.draw.rect(screen, _PANEL_COLOR, _PANEL, border_radius=15)
+        pygame.draw.rect(screen, _BORDER, _PANEL, width=1, border_radius=15)
+        self._text(screen, "MAP SIZE", (500, 155), self.small, _MUTED)
+        fields = ((_WIDTH_FIELD, "Width"), (_HEIGHT_FIELD, "Height"))
+        for index, (rect, label) in enumerate(fields):
+            self._text(screen, label, (rect.x, 183), self.small, _MUTED)
+            focused = index == self.active_field
+            pygame.draw.rect(screen, _BACKGROUND, rect, border_radius=8)
+            pygame.draw.rect(screen, _BLUE if focused else _BORDER, rect, width=1, border_radius=8)
+            value = self.dimensions[index]
+            if focused and self.replace_input and value:
+                width = self.label.size(value)[0]
+                pygame.draw.rect(screen, "#304963", (rect.x + 8, rect.y + 8, width + 6, 24), border_radius=3)
+            self._text(screen, value, (rect.x + 11, rect.y + 11), self.label)
+        self._button(screen, _BLANK_MAP_BUTTON, "New blank map")
+
+        self._text(screen, f"{len(self.draft.walls)} walls", (500, 324), self.small, _MUTED)
+        if self.shortest is None:
+            self._text(screen, "No route from start to goal", (500, 349), self.label, _CORAL)
+        else:
+            self._text(screen, f"Shortest route  {self.shortest} steps", (500, 349), self.label, _GREEN)
+        if self.error is not None:
+            self._text(screen, self.error, (500, 391), self.small, _CORAL)
+        elif self.size_pending:
+            self._text(screen, "Select New blank map to use this size.", (500, 391), self.small, _MUTED)
+        self._text(screen, "Applying changes starts a fresh run.", (500, 450), self.small, _MUTED)
+        self._button(screen, _CANCEL_MAP_BUTTON, "Cancel")
+        self._button(screen, _APPLY_MAP_BUTTON, "Use map", primary=True, enabled=self.can_apply)
+
+
 def _is_close(event: pygame.event.Event) -> bool:
     return event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE)
 
@@ -547,10 +732,3 @@ def _pressed(event: pygame.event.Event, key: int, rect: pygame.Rect) -> bool:
     if event.type == pygame.KEYDOWN:
         return event.key == key
     return event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and rect.collidepoint(event.pos)
-
-
-def _cell_center(state: State) -> pygame.Vector2:
-    x, y = state
-    origin_x, origin_y = _GRID_ORIGIN
-    half_cell = (_CELL - _CELL_GAP) // 2
-    return pygame.Vector2(origin_x + x * _CELL + half_cell, origin_y + y * _CELL + half_cell)

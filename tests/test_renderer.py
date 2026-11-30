@@ -8,7 +8,7 @@ import pytest
 from main import main
 from maze_rl import renderer
 from maze_rl.agent import QLearningAgent
-from maze_rl.environment import START
+from maze_rl.environment import DEFAULT_MAZE, START, MazeMap
 from maze_rl.evaluator import evaluate_policy
 from maze_rl.trainer import Trainer, TrainingConfig
 
@@ -187,3 +187,93 @@ def test_mouse_release_outside_button_and_focus_loss_stop_training() -> None:
         assert view.replay_episode == 8
     finally:
         pygame.font.quit()
+
+
+def _click(position: tuple[int, int]) -> pygame.event.Event:
+    return pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=position)
+
+
+def _number_key(digit: str) -> pygame.event.Event:
+    return pygame.event.Event(pygame.KEYDOWN, key=ord(digit), unicode=digit)
+
+
+def test_editor_opens_current_maze_and_cancel_keeps_existing_training() -> None:
+    pygame.font.init()
+    try:
+        trainer = Trainer(TrainingConfig(episodes=10, seed=42))
+        trainer.train_episode()
+        view = renderer._TrainingView(trainer, None)
+        edit_button = _click(renderer._EDIT_MAP_BUTTON.center)
+        view.handle_event(edit_button)
+        editor = view.editor
+        assert editor is not None and editor.draft == DEFAULT_MAZE
+        wall = (1, 1)
+        wall_click = _click(editor.grid.rect(wall).center)
+        view.handle_event(wall_click)
+        assert wall not in editor.draft.walls
+        view.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
+        assert view.editor is None
+        assert view.trainer is trainer
+        assert wall in trainer.environment.maze.walls
+        assert len(trainer.history) == 1
+
+        view.handle_event(edit_button)
+        view.handle_event(wall_click)
+        view.handle_event(_click(renderer._APPLY_MAP_BUTTON.center))
+        assert view.editor is None
+        assert wall not in view.trainer.environment.maze.walls
+        assert view.trainer.history == []
+        view.handle_event(edit_button)
+        assert view.editor is not None
+        assert view.editor.draft == view.trainer.environment.maze
+    finally:
+        pygame.font.quit()
+
+
+def test_editor_builds_rectangular_map_and_rejects_a_blocked_goal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    pygame.display.init()
+    pygame.font.init()
+    try:
+        screen = pygame.display.set_mode((856, 610))
+        view = renderer._TrainingView(Trainer(), None)
+        view.handle_event(_click(renderer._EDIT_MAP_BUTTON.center))
+        editor = view.editor
+        assert editor is not None
+        view.handle_event(_click(renderer._WIDTH_FIELD.center))
+        view.handle_event(_number_key("1"))
+        view.handle_event(_click(renderer._BLANK_MAP_BUTTON.center))
+        assert editor.error is not None
+        assert editor.draft == DEFAULT_MAZE
+
+        view.handle_event(_click(renderer._WIDTH_FIELD.center))
+        view.handle_event(_number_key("8"))
+        view.handle_event(_click(renderer._HEIGHT_FIELD.center))
+        view.handle_event(_number_key("5"))
+        assert not editor.can_apply
+        view.handle_event(_click(renderer._BLANK_MAP_BUTTON.center))
+        assert editor.draft == MazeMap(8, 5)
+        assert editor.shortest == 11
+
+        grid = editor.grid
+        for cell in (editor.draft.start, editor.draft.goal, (1, 0), (0, 1)):
+            view.handle_event(_click(grid.rect(cell).center))
+        assert editor.draft.walls == {(1, 0), (0, 1)}
+        assert not editor.can_apply
+        view.draw(screen)
+        view.handle_event(_click(renderer._APPLY_MAP_BUTTON.center))
+        assert view.editor is editor
+
+        view.handle_event(_click(grid.rect((0, 1)).center))
+        view.handle_event(_click(renderer._APPLY_MAP_BUTTON.center))
+        assert view.editor is None
+        assert view.trainer.agent.maze == MazeMap(8, 5, frozenset({(1, 0)}))
+        assert view.trainer.agent.q_table.shape == (5, 8, 4)
+        view.handle_event(_click(renderer._RESET_TRAINING.center))
+        assert view.trainer.environment.maze == MazeMap(8, 5, frozenset({(1, 0)}))
+        view.draw(screen)
+    finally:
+        pygame.font.quit()
+        pygame.display.quit()

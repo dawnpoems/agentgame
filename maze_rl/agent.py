@@ -7,7 +7,7 @@ from zipfile import BadZipFile
 import numpy as np
 from numpy.typing import NDArray
 
-from .environment import SIZE, Action, State, StepResult
+from .environment import DEFAULT_MAZE, MAX_MAZE_SIDE, MIN_MAZE_SIDE, Action, MazeMap, State, StepResult
 
 
 class QLearningAgent:
@@ -19,6 +19,7 @@ class QLearningAgent:
         gamma: float = 0.95,
         *,
         seed: int | None = None,
+        maze: MazeMap = DEFAULT_MAZE,
     ) -> None:
         if not 0 < learning_rate <= 1:
             raise ValueError("learning_rate must be in (0, 1]")
@@ -27,9 +28,10 @@ class QLearningAgent:
 
         self.learning_rate = learning_rate
         self.gamma = gamma
+        self.maze = maze
         # States use (x, y), while the table is indexed by [row, column, action].
         self.q_table: NDArray[np.float64] = np.zeros(
-            (SIZE, SIZE, len(Action)), dtype=np.float64
+            (maze.height, maze.width, len(Action)), dtype=np.float64
         )
         self._rng = np.random.default_rng(seed)
 
@@ -60,17 +62,20 @@ class QLearningAgent:
 
     def save_q_table(self, path: Path) -> None:
         """Write learned values, replacing an existing file only after a complete save."""
+        walls = np.zeros((self.maze.height, self.maze.width), dtype=np.bool_)
+        for x, y in self.maze.walls:
+            walls[y, x] = True
         with NamedTemporaryFile(dir=path.parent, delete=False) as file:
             temporary_path = Path(file.name)
             try:
-                np.savez_compressed(file, q_table=self.q_table)
+                np.savez_compressed(file, q_table=self.q_table, maze_walls=walls)
                 file.close()
                 temporary_path.replace(path)
             finally:
                 temporary_path.unlink(missing_ok=True)
 
     def load_q_table(self, path: Path) -> None:
-        """Restore numeric values for the fixed maze after validating the file."""
+        """Restore numeric values and their maze, including legacy default-maze files."""
         try:
             archive = np.load(path, allow_pickle=False)
             if not isinstance(archive, np.lib.npyio.NpzFile):
@@ -79,14 +84,32 @@ class QLearningAgent:
                 if "q_table" not in archive.files:
                     raise ValueError("Archive is missing the q_table array")
                 values = archive["q_table"]
+                maze = _maze_from_mask(archive["maze_walls"]) if "maze_walls" in archive.files else DEFAULT_MAZE
         except (BadZipFile, EOFError) as exc:
             raise ValueError("Could not read the Q-table archive") from exc
 
-        if values.shape != self.q_table.shape or values.dtype.kind not in "fiu":
-            raise ValueError(f"Q-table must contain real numbers with shape {self.q_table.shape}")
+        expected_shape = (maze.height, maze.width, len(Action))
+        if values.shape != expected_shape or values.dtype.kind not in "fiu":
+            raise ValueError(f"Q-table must contain real numbers with shape {expected_shape}")
         with np.errstate(over="ignore"):
             values = values.astype(np.float64, copy=False)
         if not np.isfinite(values).all():
             raise ValueError("Q-table values must be finite")
 
-        self.q_table[...] = values
+        if self.q_table.shape == expected_shape:
+            self.q_table[...] = values
+        else:
+            self.q_table = values
+        self.maze = maze
+
+
+def _maze_from_mask(mask: NDArray[np.bool_]) -> MazeMap:
+    if (
+        mask.ndim != 2
+        or mask.dtype.kind != "b"
+        or not all(MIN_MAZE_SIDE <= side <= MAX_MAZE_SIDE for side in mask.shape)
+    ):
+        raise ValueError("Invalid wall layout in the Q-table archive")
+    height, width = mask.shape
+    walls = frozenset((int(x), int(y)) for y, x in np.argwhere(mask))
+    return MazeMap(width, height, walls)

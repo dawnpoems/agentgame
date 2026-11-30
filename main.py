@@ -7,7 +7,7 @@ from textwrap import fill
 
 from maze_rl import __version__
 from maze_rl.agent import QLearningAgent
-from maze_rl.environment import GOAL, SIZE, START, WALLS, Action
+from maze_rl.environment import Action, MazeMap
 from maze_rl.evaluator import EvaluationResult, evaluate_policy, shortest_path_steps
 from maze_rl.metrics import RECENT_WINDOW, summarize_recent
 from maze_rl.trainer import Trainer, TrainingConfig
@@ -56,11 +56,11 @@ def main(argv: list[str] | None = None) -> int:
 
     result = evaluate_policy(agent)
     if args.headless:
-        _print_evaluation(result)
+        _print_evaluation(result, agent.maze)
     else:
         from maze_rl.renderer import play_route
 
-        play_route(result)
+        play_route(result, maze=agent.maze)
     return 0
 
 
@@ -80,30 +80,30 @@ def _train_headless(trainer: Trainer) -> None:
             )
 
 
-def _print_evaluation(result: EvaluationResult) -> None:
+def _print_evaluation(result: EvaluationResult, maze: MazeMap) -> None:
     status = "success" if result.success else "step limit reached"
     print(f"\nGreedy evaluation (epsilon 0) | {status} | steps {result.steps} | reward {result.total_reward}")
-    shortest = shortest_path_steps()
+    shortest = shortest_path_steps(maze)
     if shortest is not None:
         difference = f" | extra steps {result.steps - shortest}" if result.success else ""
         print(f"BFS shortest path: {shortest} steps{difference}")
 
-    labels = {state: "##" for state in WALLS}
-    labels.update({START: "S", GOAL: "G"})
+    labels = {state: "##" for state in maze.walls}
+    labels.update({maze.start: "S", maze.goal: "G"})
     attempts = []
     for start, end, action in zip(result.path[:-1], result.path[1:], result.actions, strict=True):
         blocked = start == end
         attempts.append((action, blocked))
         if not blocked:
             arrow = _ARROWS[action]
-            labels[start] = f"S{arrow}" if start == START else arrow
+            labels[start] = f"S{arrow}" if start == maze.start else arrow
 
     final_position = result.path[-1]
     if not result.success:
-        labels[final_position] = "SX" if final_position == START else "X"
+        labels[final_position] = "SX" if final_position == maze.start else "X"
 
-    for y in range(SIZE):
-        print(" ".join(f"{labels.get((x, y), '.'):>2}" for x in range(SIZE)))
+    for y in range(maze.height):
+        print(" ".join(f"{labels.get((x, y), '.'):>2}" for x in range(maze.width)))
 
     print("S = start, G = goal, ## = wall, X = final position on failure")
     moves = []

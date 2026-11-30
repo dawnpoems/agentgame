@@ -4,14 +4,14 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from .agent import QLearningAgent
-from .environment import MAX_STEPS, START, MazeEnvironment, State
+from .environment import DEFAULT_MAZE, MazeEnvironment, MazeMap, State
 from .metrics import EpisodeMetrics
 
 
 @dataclass(frozen=True)
 class TrainingConfig:
     episodes: int = 5000
-    max_steps: int = MAX_STEPS
+    max_steps: int | None = None
     learning_rate: float = 0.1
     gamma: float = 0.95
     epsilon_start: float = 1.0
@@ -31,13 +31,13 @@ class TrainingConfig:
 class Trainer:
     """Train one agent, recording the outcome of each completed episode."""
 
-    def __init__(self, config: TrainingConfig = TrainingConfig()) -> None:
+    def __init__(self, config: TrainingConfig = TrainingConfig(), *, maze: MazeMap = DEFAULT_MAZE) -> None:
         self.config = config
-        self.environment = MazeEnvironment(max_steps=config.max_steps)
-        self.agent = QLearningAgent(config.learning_rate, config.gamma, seed=config.seed)
+        self.environment = MazeEnvironment(max_steps=config.max_steps, maze=maze)
+        self.agent = QLearningAgent(config.learning_rate, config.gamma, seed=config.seed, maze=maze)
         self.epsilon = config.epsilon_start
         self.history: list[EpisodeMetrics] = []
-        self.last_path: tuple[State, ...] = (START,)
+        self.last_path: tuple[State, ...] = (maze.start,)
 
     @property
     def is_complete(self) -> bool:

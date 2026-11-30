@@ -1,10 +1,10 @@
 """Learned-policy evaluation and path generation."""
 
-from collections import deque
 from dataclasses import dataclass
 
 from .agent import QLearningAgent
-from .environment import GOAL, MAX_STEPS, START, Action, MazeEnvironment, State, next_position
+from .environment import Action, MazeEnvironment, State
+from .environment import shortest_path_steps as shortest_path_steps
 
 
 @dataclass(frozen=True)
@@ -19,9 +19,9 @@ class EvaluationResult:
         return len(self.actions)
 
 
-def evaluate_policy(agent: QLearningAgent, *, max_steps: int = MAX_STEPS) -> EvaluationResult:
+def evaluate_policy(agent: QLearningAgent, *, max_steps: int | None = None) -> EvaluationResult:
     """Replay the greedy policy in its own environment without changing Q-values."""
-    environment = MazeEnvironment(max_steps=max_steps)
+    environment = MazeEnvironment(max_steps=max_steps, maze=agent.maze)
     state = environment.reset()
     path = [state]
     actions = []
@@ -37,19 +37,3 @@ def evaluate_policy(agent: QLearningAgent, *, max_steps: int = MAX_STEPS) -> Eva
 
         if result.terminated or result.truncated:
             return EvaluationResult(tuple(path), tuple(actions), total_reward, result.terminated)
-
-
-def shortest_path_steps() -> int | None:
-    """Return the fewest moves to the goal using breadth-first search."""
-    frontier = deque([(START, 0)])
-    visited = {START}
-    while frontier:
-        state, steps = frontier.popleft()
-        if state == GOAL:
-            return steps
-        for action in Action:
-            neighbor = next_position(state, action)
-            if neighbor not in visited:
-                visited.add(neighbor)
-                frontier.append((neighbor, steps + 1))
-    return None

@@ -7,7 +7,7 @@ import pytest
 
 from main import main
 from maze_rl.agent import QLearningAgent
-from maze_rl.environment import GOAL, START, Action
+from maze_rl.environment import DEFAULT_MAZE, GOAL, START, Action, MazeEnvironment, MazeMap
 from maze_rl.evaluator import evaluate_policy, shortest_path_steps
 from maze_rl.trainer import Trainer, TrainingConfig
 
@@ -116,3 +116,44 @@ def test_headless_route_marks_final_position_and_groups_blocked_attempts(
     assert "S→  X  .  .  ." in output
     assert "Route: right ×1 → up ×99 (blocked)" in output
     assert "Final position: (1, 0)" in output
+
+
+def test_rectangular_policy_keeps_its_map_and_shortest_route_after_reload(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    maze = MazeMap(8, 5, frozenset({(2, 1), (2, 2), (2, 3), (4, 3)}))
+    trainer = Trainer(TrainingConfig(episodes=500, seed=42), maze=maze)
+    for _ in trainer.train():
+        pass
+    original = evaluate_policy(trainer.agent)
+    assert original.success and original.steps == shortest_path_steps(maze) == 11
+
+    path = tmp_path / "custom.npz"
+    trainer.agent.save_q_table(path)
+    restored = QLearningAgent()
+    restored.load_q_table(path)
+    assert restored.maze == maze
+    assert evaluate_policy(restored) == original
+
+    assert main(["--headless", "--load-qtable", str(path)]) == 0
+    output = capsys.readouterr().out
+    assert "BFS shortest path: 11 steps | extra steps 0" in output
+    assert "Final position: (7, 4)" in output
+
+
+def test_legacy_policy_without_wall_data_loads_the_default_maze(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.npz"
+    np.savez(path, q_table=np.zeros((15, 15, len(Action))))
+    agent = QLearningAgent(maze=MazeMap(3, 2))
+
+    agent.load_q_table(path)
+
+    assert agent.maze == DEFAULT_MAZE
+    assert agent.q_table.shape == (15, 15, len(Action))
+
+
+def test_longer_maze_leaves_room_for_exploration() -> None:
+    maze = MazeMap(30, 30)
+
+    assert shortest_path_steps(maze) == 58
+    assert MazeEnvironment(maze=maze).max_steps == 116
