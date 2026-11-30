@@ -1,39 +1,66 @@
 """Command-line entry point for Maze RL Trainer."""
 
 import argparse
+from itertools import groupby
+from pathlib import Path
+from textwrap import fill
 
 from maze_rl import __version__
+from maze_rl.agent import QLearningAgent
+from maze_rl.environment import GOAL, SIZE, START, WALLS, Action
+from maze_rl.evaluator import EvaluationResult, evaluate_policy, shortest_path_steps
+from maze_rl.metrics import RECENT_WINDOW, summarize_recent
+from maze_rl.trainer import Trainer, TrainingConfig
+
+_ARROWS = {Action.UP: "↑", Action.DOWN: "↓", Action.LEFT: "←", Action.RIGHT: "→"}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Maze RL Trainer")
-    parser.add_argument("--headless", action="store_true", help="train in the terminal")
+    parser.add_argument("--headless", action="store_true", help="train and evaluate in the terminal")
     parser.add_argument("--episodes", type=int, help="headless training episodes (default: 5000)")
     parser.add_argument("--seed", type=int, help="random seed for headless training")
+    files = parser.add_mutually_exclusive_group()
+    files.add_argument("--save-qtable", type=Path, metavar="PATH", help="save learned Q-values")
+    files.add_argument("--load-qtable", type=Path, metavar="PATH", help="evaluate saved Q-values")
     args = parser.parse_args(argv)
 
     if not args.headless:
-        if args.episodes is not None or args.seed is not None:
-            parser.error("--episodes and --seed require --headless")
+        if any(value is not None for value in (args.episodes, args.seed, args.save_qtable, args.load_qtable)):
+            parser.error("training and Q-table options require --headless")
         print(f"Maze RL Trainer {__version__}")
         print("Run with --headless to train in the terminal.")
         return 0
 
-    from maze_rl.metrics import RECENT_WINDOW, summarize_recent
-    from maze_rl.trainer import Trainer, TrainingConfig
-
-    default_config = TrainingConfig()
-    try:
-        trainer = Trainer(
-            TrainingConfig(
-                episodes=default_config.episodes if args.episodes is None else args.episodes,
-                seed=args.seed,
-            )
-        )
-    except ValueError as exc:
-        parser.error(str(exc))
+    if args.load_qtable is not None and (args.episodes is not None or args.seed is not None):
+        parser.error("--load-qtable evaluates an existing policy and cannot use --episodes or --seed")
 
     print(f"Maze RL Trainer {__version__}")
+    try:
+        if args.load_qtable is not None:
+            agent = QLearningAgent()
+            agent.load_q_table(args.load_qtable)
+            print(f"Loaded Q-table from {args.load_qtable}")
+        else:
+            config = (
+                TrainingConfig(seed=args.seed)
+                if args.episodes is None
+                else TrainingConfig(episodes=args.episodes, seed=args.seed)
+            )
+            trainer = Trainer(config)
+            _train_headless(trainer)
+            agent = trainer.agent
+            if args.save_qtable is not None:
+                agent.save_q_table(args.save_qtable)
+                print(f"Saved Q-table to {args.save_qtable}")
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+
+    _print_evaluation(evaluate_policy(agent))
+    return 0
+
+
+def _train_headless(trainer: Trainer) -> None:
     report_episodes = {1, RECENT_WINDOW, trainer.config.episodes}
     for episode in trainer.train():
         if episode.episode in report_episodes or episode.episode % 500 == 0:
@@ -47,7 +74,41 @@ def main(argv: list[str] | None = None) -> int:
                 f"avg steps {summary.average_steps:>5.1f}",
                 flush=True,
             )
-    return 0
+
+
+def _print_evaluation(result: EvaluationResult) -> None:
+    status = "success" if result.success else "step limit reached"
+    print(f"\nGreedy evaluation (epsilon 0) | {status} | steps {result.steps} | reward {result.total_reward}")
+    shortest = shortest_path_steps()
+    if shortest is not None:
+        difference = f" | extra steps {result.steps - shortest}" if result.success else ""
+        print(f"BFS shortest path: {shortest} steps{difference}")
+
+    labels = {state: "##" for state in WALLS}
+    labels.update({START: "S", GOAL: "G"})
+    attempts = []
+    for start, end, action in zip(result.path[:-1], result.path[1:], result.actions, strict=True):
+        blocked = start == end
+        attempts.append((action, blocked))
+        if not blocked:
+            arrow = _ARROWS[action]
+            labels[start] = f"S{arrow}" if start == START else arrow
+
+    final_position = result.path[-1]
+    if not result.success:
+        labels[final_position] = "SX" if final_position == START else "X"
+
+    for y in range(SIZE):
+        print(" ".join(f"{labels.get((x, y), '.'):>2}" for x in range(SIZE)))
+
+    print("S = start, G = goal, ## = wall, X = final position on failure")
+    moves = []
+    for (action, blocked), group in groupby(attempts):
+        count = sum(1 for _ in group)
+        suffix = " (blocked)" if blocked else ""
+        moves.append(f"{action.name.lower()} ×{count}{suffix}")
+    print(fill(f"Route: {' → '.join(moves)}", subsequent_indent="  "))
+    print(f"Final position: {final_position}")
 
 
 if __name__ == "__main__":

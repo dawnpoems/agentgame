@@ -1,5 +1,9 @@
 """Tabular Q-learning agent."""
 
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from zipfile import BadZipFile
+
 import numpy as np
 from numpy.typing import NDArray
 
@@ -53,3 +57,36 @@ class QLearningAgent:
             target += self.gamma * float(self.q_table[next_y, next_x].max())
 
         self.q_table[y, x, action] += self.learning_rate * (target - current_value)
+
+    def save_q_table(self, path: Path) -> None:
+        """Write learned values, replacing an existing file only after a complete save."""
+        with NamedTemporaryFile(dir=path.parent, delete=False) as file:
+            temporary_path = Path(file.name)
+            try:
+                np.savez_compressed(file, q_table=self.q_table)
+                file.close()
+                temporary_path.replace(path)
+            finally:
+                temporary_path.unlink(missing_ok=True)
+
+    def load_q_table(self, path: Path) -> None:
+        """Restore numeric values for the fixed maze after validating the file."""
+        try:
+            archive = np.load(path, allow_pickle=False)
+            if not isinstance(archive, np.lib.npyio.NpzFile):
+                raise ValueError("Expected a Q-table .npz archive")
+            with archive:
+                if "q_table" not in archive.files:
+                    raise ValueError("Archive is missing the q_table array")
+                values = archive["q_table"]
+        except (BadZipFile, EOFError) as exc:
+            raise ValueError("Could not read the Q-table archive") from exc
+
+        if values.shape != self.q_table.shape or values.dtype.kind not in "fiu":
+            raise ValueError(f"Q-table must contain real numbers with shape {self.q_table.shape}")
+        with np.errstate(over="ignore"):
+            values = values.astype(np.float64, copy=False)
+        if not np.isfinite(values).all():
+            raise ValueError("Q-table values must be finite")
+
+        self.q_table[...] = values

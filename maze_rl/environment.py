@@ -28,6 +28,17 @@ _ACTION_DELTAS = {
 }
 
 
+def next_position(state: State, action: Action) -> State:
+    """Return the position after one move, staying put on collision."""
+    x, y = state
+    dx, dy = _ACTION_DELTAS[action]
+    next_x, next_y = x + dx, y + dy
+    candidate = (next_x, next_y)
+    if 0 <= next_x < SIZE and 0 <= next_y < SIZE and candidate not in WALLS:
+        return candidate
+    return state
+
+
 @dataclass(frozen=True)
 class StepResult:
     state: State
@@ -56,13 +67,10 @@ class MazeEnvironment:
         if self.state == GOAL or self.steps >= self.max_steps:
             raise RuntimeError("Episode ended. Call reset() before taking another step.")
 
-        x, y = self.state
-        dx, dy = _ACTION_DELTAS[action]
-        next_x, next_y = x + dx, y + dy
-        next_state = (next_x, next_y)
+        next_state = next_position(self.state, action)
         self.steps += 1
 
-        if not (0 <= next_x < SIZE and 0 <= next_y < SIZE) or next_state in WALLS:
+        if next_state == self.state:
             reward = -5
         else:
             self.state = next_state
