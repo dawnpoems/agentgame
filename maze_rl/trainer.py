@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from .agent import QLearningAgent
-from .environment import MAX_STEPS, MazeEnvironment
+from .environment import MAX_STEPS, START, MazeEnvironment, State
 from .metrics import EpisodeMetrics
 
 
@@ -37,6 +37,7 @@ class Trainer:
         self.agent = QLearningAgent(config.learning_rate, config.gamma, seed=config.seed)
         self.epsilon = config.epsilon_start
         self.history: list[EpisodeMetrics] = []
+        self.last_path: tuple[State, ...] = (START,)
 
     @property
     def is_complete(self) -> bool:
@@ -48,6 +49,7 @@ class Trainer:
             raise RuntimeError("Training has already completed")
 
         state = self.environment.reset()
+        path = [state]
         total_reward = 0
         while True:
             action = self.agent.select_action(state, self.epsilon)
@@ -55,6 +57,7 @@ class Trainer:
             self.agent.update(state, action, result)
             total_reward += result.reward
             state = result.state
+            path.append(state)
             if result.terminated or result.truncated:
                 break
 
@@ -66,6 +69,7 @@ class Trainer:
             steps=self.environment.steps,
         )
         self.history.append(episode)
+        self.last_path = tuple(path)
         self.epsilon = max(self.config.epsilon_min, self.epsilon * self.config.epsilon_decay)
         return episode
 

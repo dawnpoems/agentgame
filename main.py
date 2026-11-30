@@ -29,7 +29,6 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--load-qtable evaluates an existing policy and cannot use --episodes or --seed")
 
     print(f"Maze RL Trainer {__version__}")
-    episodes_trained = None
     try:
         if args.load_qtable is not None:
             agent = QLearningAgent()
@@ -42,12 +41,12 @@ def main(argv: list[str] | None = None) -> int:
                 else TrainingConfig(episodes=args.episodes, seed=args.seed)
             )
             trainer = Trainer(config)
-            if args.headless:
-                _train_headless(trainer)
-            else:
-                for _ in trainer.train():
-                    pass
-            episodes_trained = config.episodes
+            if not args.headless:
+                from maze_rl.renderer import train_in_window
+
+                train_in_window(trainer, save_path=args.save_qtable)
+                return 0
+            _train_headless(trainer)
             agent = trainer.agent
             if args.save_qtable is not None:
                 agent.save_q_table(args.save_qtable)
@@ -61,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         from maze_rl.renderer import play_route
 
-        play_route(result, episodes_trained=episodes_trained)
+        play_route(result)
     return 0
 
 

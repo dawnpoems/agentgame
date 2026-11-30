@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from main import main
-from maze_rl.environment import Action
+from maze_rl.environment import GOAL, START, Action, next_position
 from maze_rl.metrics import EpisodeMetrics, TrainingSummary, summarize_recent
 from maze_rl.trainer import Trainer, TrainingConfig
 
@@ -25,17 +25,24 @@ def test_epsilon_starts_at_configured_value_and_stops_decaying_at_floor() -> Non
         trainer.train_episode()
 
 
-def test_trainer_records_rewards_for_success_and_step_limit_failure() -> None:
+def test_trainer_records_rewards_for_success_and_step_limit_failure(
+    default_goal_actions: tuple[Action, ...],
+) -> None:
     timeout = Trainer(TrainingConfig(episodes=1, max_steps=1, epsilon_start=0, epsilon_min=0))
     assert timeout.train_episode() == EpisodeMetrics(1, 0, False, -5, 1)
     assert timeout.agent.q_table[0, 0, Action.UP] == pytest.approx(-0.5)
 
-    success = Trainer(TrainingConfig(episodes=1, max_steps=8, epsilon_start=0, epsilon_min=0))
-    success.agent.q_table[0, :4, Action.RIGHT] = 1
-    success.agent.q_table[:4, 4, Action.DOWN] = 1
+    steps = len(default_goal_actions)
+    success = Trainer(TrainingConfig(episodes=1, max_steps=steps, epsilon_start=0, epsilon_min=0))
+    state = START
+    for action in default_goal_actions:
+        x, y = state
+        success.agent.q_table[y, x, action] = 1
+        state = next_position(state, action)
 
-    assert success.train_episode() == EpisodeMetrics(1, 0, True, 93, 8)
-    assert success.agent.q_table[3, 4, Action.DOWN] == pytest.approx(10.9)
+    assert state == GOAL
+    assert success.train_episode() == EpisodeMetrics(1, 0, True, 101 - steps, steps)
+    assert success.agent.q_table[y, x, default_goal_actions[-1]] == pytest.approx(10.9)
 
 
 def test_same_seed_reproduces_history_and_q_table_across_training_batches() -> None:

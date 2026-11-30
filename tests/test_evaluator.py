@@ -54,8 +54,8 @@ def test_default_training_finds_the_bfs_shortest_path(seed: int) -> None:
     assert result.success
     assert result.path[0] == START
     assert result.path[-1] == GOAL
-    assert result.steps == shortest_path_steps() == 8
-    assert result.total_reward == 93
+    assert result.steps == shortest_path_steps() == 44
+    assert result.total_reward == 57
 
 
 def test_saved_q_table_restores_same_values_and_policy(tmp_path: Path) -> None:
@@ -78,7 +78,7 @@ def test_invalid_archive_leaves_existing_q_table_unchanged(tmp_path: Path) -> No
     original = agent.q_table.copy()
     path = tmp_path / "invalid.npz"
 
-    np.savez(path, q_table=np.zeros((4, 4)))
+    np.savez(path, q_table=np.zeros((5, 5, len(Action))))
     with pytest.raises(ValueError, match="shape"):
         agent.load_q_table(path)
 
@@ -93,16 +93,17 @@ def test_headless_command_shows_same_route_after_loading_saved_policy(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = str(tmp_path / "q_table.npz")
-    assert main(["--headless", "--episodes", "100", "--seed", "42", "--save-qtable", path]) == 0
+    assert main(["--headless", "--episodes", "1000", "--seed", "42", "--save-qtable", path]) == 0
     trained_output = capsys.readouterr().out
 
     assert main(["--headless", "--load-qtable", path]) == 0
     loaded_output = capsys.readouterr().out
 
     assert "Episode " in trained_output and "Episode " not in loaded_output
-    assert "BFS shortest path: 8 steps | extra steps 0" in loaded_output
-    assert "S→  →  →  →  ↓" in loaded_output
-    assert "Route: right ×4 → down ×4" in loaded_output
+    assert "BFS shortest path: 44 steps | extra steps 0" in loaded_output
+    assert "S↓" in loaded_output
+    assert "Route:" in loaded_output
+    assert "Final position: (14, 14)" in loaded_output
     assert trained_output.split("Greedy evaluation")[1] == loaded_output.split("Greedy evaluation")[1]
 
 

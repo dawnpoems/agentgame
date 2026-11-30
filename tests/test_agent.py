@@ -4,13 +4,13 @@ import numpy as np
 import pytest
 
 from maze_rl.agent import QLearningAgent
-from maze_rl.environment import Action, MazeEnvironment, StepResult
+from maze_rl.environment import GOAL, Action, MazeEnvironment, StepResult
 
 
 def test_q_table_starts_with_zero_values_for_all_positions_and_actions() -> None:
     agent = QLearningAgent()
 
-    assert agent.q_table.shape == (5, 5, 4)
+    assert agent.q_table.shape == (15, 15, 4)
     assert np.count_nonzero(agent.q_table) == 0
 
 
@@ -59,12 +59,13 @@ def test_nonterminal_update_uses_best_next_action_and_changes_one_entry() -> Non
 
 def test_goal_update_uses_only_the_immediate_reward() -> None:
     agent = QLearningAgent()
-    agent.q_table[3, 4, Action.DOWN] = 10
-    agent.q_table[4, 4, Action.UP] = 50
+    goal_x, goal_y = GOAL
+    agent.q_table[goal_y - 1, goal_x, Action.DOWN] = 10
+    agent.q_table[goal_y, goal_x, Action.UP] = 50
 
-    agent.update((4, 3), Action.DOWN, StepResult((4, 4), 100, True, False))
+    agent.update((goal_x, goal_y - 1), Action.DOWN, StepResult(GOAL, 100, True, False))
 
-    assert agent.q_table[3, 4, Action.DOWN] == pytest.approx(19)
+    assert agent.q_table[goal_y - 1, goal_x, Action.DOWN] == pytest.approx(19)
 
 
 def test_step_limit_update_keeps_future_value() -> None:

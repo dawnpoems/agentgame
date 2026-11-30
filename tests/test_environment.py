@@ -2,7 +2,7 @@
 
 import pytest
 
-from maze_rl.environment import Action, MazeEnvironment, StepResult
+from maze_rl.environment import GOAL, MAX_STEPS, Action, MazeEnvironment, StepResult
 
 
 def test_moves_one_cell_in_xy_coordinates() -> None:
@@ -31,16 +31,19 @@ def test_wall_keeps_position_and_counts_attempt() -> None:
     assert env.steps == 2
 
 
-@pytest.mark.parametrize("max_steps", [8, 100])
-def test_reaching_goal_ends_episode_successfully(max_steps: int) -> None:
+@pytest.mark.parametrize("at_limit", [True, False])
+def test_reaching_goal_ends_episode_successfully(
+    at_limit: bool, default_goal_actions: tuple[Action, ...]
+) -> None:
+    max_steps = len(default_goal_actions) if at_limit else MAX_STEPS
     env = MazeEnvironment(max_steps=max_steps)
 
-    for action in [Action.RIGHT] * 4 + [Action.DOWN] * 3:
+    for action in default_goal_actions[:-1]:
         result = env.step(action)
         assert not result.terminated and not result.truncated
 
-    assert env.step(Action.DOWN) == StepResult((4, 4), 100, True, False)
-    assert env.steps == 8
+    assert env.step(default_goal_actions[-1]) == StepResult(GOAL, 100, True, False)
+    assert env.steps == len(default_goal_actions)
     with pytest.raises(RuntimeError, match="reset"):
         env.step(Action.UP)
 

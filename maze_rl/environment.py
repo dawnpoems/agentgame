@@ -5,10 +5,27 @@ from enum import IntEnum
 
 State = tuple[int, int]
 
-SIZE = 5
+_LAYOUT = (
+    "..............#",
+    ".##..##..######",
+    ".#...#...#.....",
+    "...###.###.###.",
+    "...#...#...#...",
+    ".###.###.###.#.",
+    ".....#...#...#.",
+    ".#####.###.###.",
+    ".#.....#...#...",
+    ".#.#####.###.#.",
+    "...#.....#...#.",
+    ".###.#####.###.",
+    ".....#.....#...",
+    "..####.#####.#.",
+    "##.............",
+)
+SIZE = len(_LAYOUT)
 START: State = (0, 0)
-GOAL: State = (4, 4)
-WALLS = frozenset({(1, 1), (1, 2), (2, 1), (3, 3)})
+GOAL: State = (SIZE - 1, SIZE - 1)
+WALLS = frozenset((x, y) for y, row in enumerate(_LAYOUT) for x, tile in enumerate(row) if tile == "#")
 MAX_STEPS = 100
 
 
