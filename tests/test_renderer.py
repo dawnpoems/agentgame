@@ -1,6 +1,7 @@
 """Verify replay timing and the graphical training and playback controls."""
 
 from pathlib import Path
+from random import Random
 
 import pygame
 import pytest
@@ -8,7 +9,7 @@ import pytest
 from main import main
 from maze_rl import renderer
 from maze_rl.agent import QLearningAgent
-from maze_rl.environment import DEFAULT_MAZE, START, MazeMap
+from maze_rl.environment import DEFAULT_MAZE, START, MazeMap, random_maze
 from maze_rl.evaluator import evaluate_policy
 from maze_rl.trainer import Trainer, TrainingConfig
 
@@ -277,3 +278,42 @@ def test_editor_builds_rectangular_map_and_rejects_a_blocked_goal(
     finally:
         pygame.font.quit()
         pygame.display.quit()
+
+
+def test_random_button_uses_entered_size_and_only_changes_the_draft(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    rng = Random(42)
+    monkeypatch.setattr(renderer, "random_maze", lambda width, height: random_maze(width, height, rng=rng))
+    pygame.font.init()
+    try:
+        trainer = Trainer(TrainingConfig(episodes=10, seed=42))
+        trainer.train_episode()
+        save_path = tmp_path / "policy.npz"
+        view = renderer._TrainingView(trainer, save_path)
+        view.handle_event(_click(renderer._EDIT_MAP_BUTTON.center))
+        editor = view.editor
+        assert editor is not None
+
+        view.handle_event(_click(renderer._WIDTH_FIELD.center))
+        view.handle_event(_number_key("8"))
+        view.handle_event(_click(renderer._HEIGHT_FIELD.center))
+        view.handle_event(_number_key("5"))
+        random_button = _click(renderer._RANDOM_MAP_BUTTON.center)
+        view.handle_event(random_button)
+        first = editor.draft
+        assert (first.width, first.height) == (8, 5)
+        assert first.walls and editor.can_apply
+
+        view.handle_event(random_button)
+        assert editor.draft.walls != first.walls
+        assert view.trainer is trainer and view.trainer.environment.maze == DEFAULT_MAZE
+        assert len(trainer.history) == 1
+        assert not save_path.exists()
+
+        view.handle_event(_click(renderer._CANCEL_MAP_BUTTON.center))
+        assert view.editor is None
+        assert view.trainer is trainer
+        assert not save_path.exists()
+    finally:
+        pygame.font.quit()

@@ -9,7 +9,15 @@ from typing import Literal
 
 import pygame
 
-from .environment import DEFAULT_MAZE, MAX_MAZE_SIDE, MIN_MAZE_SIDE, Action, MazeMap, State
+from .environment import (
+    DEFAULT_MAZE,
+    MAX_MAZE_SIDE,
+    MIN_MAZE_SIDE,
+    Action,
+    MazeMap,
+    State,
+    random_maze,
+)
 from .evaluator import EvaluationResult, evaluate_policy, shortest_path_steps
 from .metrics import RECENT_WINDOW, summarize_recent
 from .trainer import Trainer
@@ -53,7 +61,8 @@ _NEW_RUN_BUTTON = pygame.Rect(650, 499, 148, 34)
 _EDIT_MAP_BUTTON = pygame.Rect(650, 44, 170, 35)
 _WIDTH_FIELD = pygame.Rect(500, 207, 140, 40)
 _HEIGHT_FIELD = pygame.Rect(658, 207, 140, 40)
-_BLANK_MAP_BUTTON = pygame.Rect(500, 263, 298, 40)
+_BLANK_MAP_BUTTON = pygame.Rect(500, 263, 140, 40)
+_RANDOM_MAP_BUTTON = pygame.Rect(658, 263, 140, 40)
 _CANCEL_MAP_BUTTON = pygame.Rect(500, 486, 140, 40)
 _APPLY_MAP_BUTTON = pygame.Rect(658, 486, 140, 40)
 
@@ -642,7 +651,9 @@ class _MapEditor(_MazeView):
             elif _APPLY_MAP_BUTTON.collidepoint(point) and self.can_apply:
                 return "apply"
             elif _BLANK_MAP_BUTTON.collidepoint(point):
-                self._blank_map()
+                self._generate_draft()
+            elif _RANDOM_MAP_BUTTON.collidepoint(point):
+                self._generate_draft(randomize=True)
             else:
                 self.active_field = None
                 cell = self.grid.cell_at(point)
@@ -656,7 +667,7 @@ class _MapEditor(_MazeView):
 
     def _handle_field_key(self, event: pygame.event.Event, index: int) -> None:
         if event.key == pygame.K_RETURN:
-            self._blank_map()
+            self._generate_draft()
             return
         current = "" if self.replace_input else self.dimensions[index]
         character = getattr(event, "unicode", "")
@@ -669,10 +680,10 @@ class _MapEditor(_MazeView):
         self.replace_input = False
         self.error = None
 
-    def _blank_map(self) -> None:
+    def _generate_draft(self, *, randomize: bool = False) -> None:
         try:
             width, height = (int(value) for value in self.dimensions)
-            maze = MazeMap(width, height)
+            maze = random_maze(width, height) if randomize else MazeMap(width, height)
         except ValueError:
             self.error = f"Enter a width and height from {MIN_MAZE_SIDE} to {MAX_MAZE_SIDE}."
             return
@@ -709,6 +720,7 @@ class _MapEditor(_MazeView):
                 pygame.draw.rect(screen, "#304963", (rect.x + 8, rect.y + 8, width + 6, 24), border_radius=3)
             self._text(screen, value, (rect.x + 11, rect.y + 11), self.label)
         self._button(screen, _BLANK_MAP_BUTTON, "New blank map")
+        self._button(screen, _RANDOM_MAP_BUTTON, "Random")
 
         self._text(screen, f"{len(self.draft.walls)} walls", (500, 324), self.small, _MUTED)
         if self.shortest is None:
@@ -718,7 +730,7 @@ class _MapEditor(_MazeView):
         if self.error is not None:
             self._text(screen, self.error, (500, 391), self.small, _CORAL)
         elif self.size_pending:
-            self._text(screen, "Select New blank map to use this size.", (500, 391), self.small, _MUTED)
+            self._text(screen, "Use New blank map or Random.", (500, 391), self.small, _MUTED)
         self._text(screen, "Applying changes starts a fresh run.", (500, 450), self.small, _MUTED)
         self._button(screen, _CANCEL_MAP_BUTTON, "Cancel")
         self._button(screen, _APPLY_MAP_BUTTON, "Use map", primary=True, enabled=self.can_apply)

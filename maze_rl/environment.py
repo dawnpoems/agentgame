@@ -3,6 +3,7 @@
 from collections import deque
 from dataclasses import dataclass
 from enum import IntEnum
+from random import Random
 
 State = tuple[int, int]
 MIN_MAZE_SIDE = 2
@@ -107,6 +108,38 @@ def shortest_path_steps(maze: MazeMap = DEFAULT_MAZE) -> int | None:
                 visited.add(neighbor)
                 frontier.append((neighbor, steps + 1))
     return None
+
+
+def random_maze(width: int, height: int, *, rng: Random | None = None) -> MazeMap:
+    """Sample walls at roughly 30% density and always leave a route to the goal."""
+    empty = MazeMap(width, height)
+    if rng is None:
+        rng = Random()
+    cells = [
+        (x, y)
+        for y in range(height)
+        for x in range(width)
+        if (x, y) not in (empty.start, empty.goal)
+    ]
+    wall_count = max(1, len(cells) * 3 // 10)
+
+    for _ in range(12):
+        candidate = MazeMap(width, height, frozenset(rng.sample(cells, wall_count)))
+        if shortest_path_steps(candidate) is not None:
+            return candidate
+
+    # Narrow maps can disconnect easily. Reserve a shuffled route before
+    # placing walls so a random draft is guaranteed without unbounded retries.
+    actions = [Action.RIGHT] * (width - 1) + [Action.DOWN] * (height - 1)
+    rng.shuffle(actions)
+    state = empty.start
+    route = {state}
+    for action in actions:
+        state = next_position(state, action, empty)
+        route.add(state)
+    wall_cells = [cell for cell in cells if cell not in route]
+    walls = rng.sample(wall_cells, min(wall_count, len(wall_cells)))
+    return MazeMap(width, height, frozenset(walls))
 
 
 @dataclass(frozen=True)

@@ -1,8 +1,18 @@
 """Verify the fixed maze's movement, rewards, and episode boundaries."""
 
+from random import Random
+
 import pytest
 
-from maze_rl.environment import GOAL, MAX_STEPS, Action, MazeEnvironment, StepResult
+from maze_rl.environment import (
+    GOAL,
+    MAX_STEPS,
+    Action,
+    MazeEnvironment,
+    StepResult,
+    random_maze,
+    shortest_path_steps,
+)
 
 
 def test_moves_one_cell_in_xy_coordinates() -> None:
@@ -76,3 +86,22 @@ def test_reset_restores_position_and_step_count() -> None:
 def test_step_limit_must_be_positive() -> None:
     with pytest.raises(ValueError, match="positive"):
         MazeEnvironment(max_steps=0)
+
+
+@pytest.mark.parametrize(("width", "height"), [(2, 2), (2, 30), (30, 2), (8, 5), (30, 30)])
+def test_random_maze_preserves_dimensions_and_has_a_route(width: int, height: int) -> None:
+    for seed in range(5):
+        maze = random_maze(width, height, rng=Random(seed))
+
+        assert (maze.width, maze.height) == (width, height)
+        assert maze.walls
+        assert maze.start not in maze.walls and maze.goal not in maze.walls
+        assert shortest_path_steps(maze) is not None
+
+
+def test_random_maze_can_produce_different_wall_layouts() -> None:
+    first = random_maze(8, 5, rng=Random(42))
+    second = random_maze(8, 5, rng=Random(43))
+
+    assert first.walls != second.walls
+    assert first == random_maze(8, 5, rng=Random(42))
